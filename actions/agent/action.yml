@@ -121,6 +121,11 @@ runs:
         bash "$CAPRI_ROOT/lib/gather-context.sh"
         bash "$CAPRI_ROOT/lib/render-prompt.sh"
 
+    - name: Prepare sandbox
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false'
+      shell: bash
+      run: bash "$CAPRI_ROOT/lib/prepare-sandbox.sh"
+
     - name: Run Claude
       if: steps.gate.outputs.skip == 'false'
       shell: bash

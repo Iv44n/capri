@@ -8,7 +8,11 @@
     "max_budget_usd": 5,
     "timeout_minutes": 45,
     "draft": true,
-    "extra_allowed_tools": []
+    "extra_allowed_tools": [],
+    "sandbox": {
+      "enabled": true,
+      "allowed_domains": []
+    }
   },
   "review": {
     "enabled": true,
@@ -26,7 +30,12 @@
     "max_budget_usd": 1,
     "timeout_minutes": 10,
     "auto_fix": false,
-    "allowed_labels": ["bug", "enhancement", "question", "documentation"],
+    "allowed_labels": [
+      "bug",
+      "enhancement",
+      "question",
+      "documentation"
+    ],
     "extra_allowed_tools": []
   },
   "limits": {
@@ -39,7 +48,14 @@
     "timeout_minutes": 20
   },
   "paths": {
-    "forbidden": [".github/**", ".capri/**", "**/.env", "**/.env.*", "**/*.pem", "**/*.key"],
+    "forbidden": [
+      ".github/**",
+      ".capri/**",
+      "**/.env",
+      "**/.env.*",
+      "**/*.pem",
+      "**/*.key"
+    ],
     "sensitive": []
   },
   "claude_code": {

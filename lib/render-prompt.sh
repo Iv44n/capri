@@ -38,7 +38,11 @@ context="$CAPRI_OUT/context.md"
   echo "# Shell"
   echo
   prefixes="$(capri_bash_prefixes "$task" | awk '!seen[$0]++ { printf "%s`%s`", (n++ ? ", " : ""), $0 }')"
-  echo "You can run only these commands (with any arguments): $prefixes. Anything else is denied, so don't retry it. You have no network tools and no GitHub access."
+  if [[ -n "$prefixes" ]]; then
+    echo "You can run only these commands (with any arguments): $prefixes. Anything else is denied, so don't retry it. Commands run in a sandbox without network access, so dependencies are already installed and you can't add new ones from the internet. You have no GitHub access. Never edit \`.claude/\`, \`.git/\`, \`.github/\` or \`.capri/\`."
+  else
+    echo "You have no shell: explore with the Read, Glob and Grep tools. Don't try to modify files."
+  fi
   if [[ "$task" == "fix" ]]; then
     echo
     echo "# Policies"

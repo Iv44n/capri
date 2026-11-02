@@ -22,7 +22,12 @@ if [[ ! -f "$report" ]]; then
   exit 0
 fi
 
-head_sha="$(jq -r .headRefOid "$A/pr.json")"
+# The artifact is untrusted: anchor the review on the reviewed commit only if it
+# really belongs to this PR, otherwise on the PR's current head.
+head_sha="$(jq -r '.headRefOid // empty' "$A/pr.json" 2>/dev/null || true)"
+if ! gh api "repos/$repo/pulls/$pr/commits" --paginate --jq '.[].sha' 2>/dev/null | grep -qxF "${head_sha:-none}"; then
+  head_sha="$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid)"
+fi
 footer_text="$(footer "$model")"
 title="$(t review_title)"
 no_findings="$(t no_findings)"

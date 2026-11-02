@@ -31,29 +31,25 @@ Resolve issue #@@ISSUE@@. The issue, with its comments, is below between `<issue
 5. **Make the smallest change that fixes the root cause.** Follow the conventions of the surrounding code and the instructions files. No unrelated refactors, renames or reformatting. No speculative validation for cases that can't happen. No new dependencies unless the issue needs them.
 6. **Verify.** Run your test (it passes now), then the linter and the test suite of each environment you changed. Fix anything you broke.
 7. **Review your own diff** (`git diff`) as a skeptical reviewer would, and remove debug code, leftovers and anything the issue doesn't need.
-8. **Write the report**, whatever the outcome.
+8. **Finish with the report**, whatever the outcome.
 
 @@CONTEXT@@
 
 # Report
 
-Write `@@AGENT_DIR@@/fix.json` with exactly this shape:
+Your final answer is the report, returned as structured output (capri gives you its JSON schema). Fields:
 
-```json
-{
-  "status": "fixed | needs_info | cannot_fix",
-  "kind": "bug | feature | chore",
-  "summary": "1-3 sentences: what you did, or why you stopped",
-  "root_cause": "for bugs: the actual cause, with path:line references; otherwise empty",
-  "changes": ["one item per meaningful change"],
-  "test_files": ["test files you added or changed, relative to the repository root"],
-  "repro_command": "for bugs: a command run from the repository root that runs ONLY your reproduction test(s), e.g. cd api && pnpm exec vitest run src/foo.spec.ts",
-  "verification": "what you ran and what happened",
-  "risks": "what could go wrong and what the reviewer should look at closely",
-  "questions": ["for needs_info: precise questions for the team"],
-  "environments": ["names of the environments you changed"],
-  "pr_title": "a title that follows the repository's commit convention"
-}
-```
+- `status`: `fixed`, `needs_info` or `cannot_fix`
+- `kind`: `bug`, `feature` or `chore`
+- `summary`: 1-3 sentences, what you did or why you stopped
+- `root_cause`: for bugs, the actual cause with `path:line` references; otherwise empty
+- `changes`: one item per meaningful change
+- `test_files`: test files you added or changed, relative to the repository root
+- `repro_command`: for bugs, a command run from the repository root that runs ONLY your reproduction test(s), e.g. `cd api && pnpm exec vitest run src/foo.spec.ts`; otherwise empty
+- `verification`: what you ran and what happened
+- `risks`: what could go wrong and what the reviewer should look at closely
+- `questions`: for `needs_info`, precise questions for the team; otherwise empty
+- `environments`: names of the environments you changed
+- `pr_title`: a title that follows the repository's commit convention
 
-People read the text fields: write them in @@LANGUAGE@@, concise and concrete. Code, identifiers, paths and commands stay as they are. Don't write any other file in `@@AGENT_DIR@@`.
+People read the text fields: write them in @@LANGUAGE@@, concise and concrete. Code, identifiers, paths and commands stay as they are.

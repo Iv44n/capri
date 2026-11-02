@@ -115,9 +115,10 @@ agent_commits() { agent_good; git add -A && git commit -qm "agent commit"; }
 
 # ------------------------------------------------------------------------------------
 section "sintaxis"
-for f in "$ROOT"/lib/*.sh "$ROOT"/init.sh "$ROOT"/tests/run.sh "$ROOT"/tests/fake-gh; do
+for f in "$ROOT"/lib/*.sh "$ROOT"/init.sh "$ROOT"/install.sh "$ROOT"/tests/run.sh "$ROOT"/tests/fake-gh; do
   expect "bash -n $(basename "$f")" bash -n "$f"
 done
+for f in "$ROOT"/schemas/*.json; do expect "schema $(basename "$f")" jq -e . "$f"; done
 for f in "$ROOT"/actions/*/action.yml "$ROOT"/template/workflow.yml; do
   expect "yaml ${f#"$ROOT"/}" python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f"
 done
@@ -200,6 +201,13 @@ tools="$(cd "$WORK/repo" && CAPRI_CONFIG_JSON="$CAPRI_OUT/config.json" bash -c "
 expect "fix puede editar y correr tests" bash -c "[[ '$tools' == *'Edit'* && '$tools' == *'Bash(node --test)'* ]]"
 tools_r="$(cd "$WORK/repo" && CAPRI_CONFIG_JSON="$CAPRI_OUT/config.json" bash -c "source '$ROOT/lib/common.sh'; source '$ROOT/lib/tools.sh'; capri_allowed_tools review | paste -sd, -")"
 expect "review no corre tests" bash -c "[[ '$tools_r' != *'node --test'* ]]"
+expect "review no edita" bash -c "[[ '$tools_r' != *'Edit'* && '$tools_r' != *'Bash'* ]]"
+sbx="$(cd "$WORK/repo" && CAPRI_CONFIG_JSON="$CAPRI_OUT/config.json" bash -c "source '$ROOT/lib/common.sh'; source '$ROOT/lib/tools.sh'; capri_sandbox_settings")"
+expect "sandbox: falla cerrado" test "$(jq -r '[.sandbox.enabled, .sandbox.failIfUnavailable, .sandbox.allowUnsandboxedCommands] | join(",")' <<<"$sbx")" = true,true,false
+expect "sandbox: sin red por defecto" test "$(jq -r '.sandbox.network.allowedDomains | length' <<<"$sbx")" = 0
+expect "sandbox: oculta la API key a los comandos" bash -c "jq -e '.sandbox.credentials.envVars | map(select(.mode == \"deny\") | .name) | index(\"ANTHROPIC_API_KEY\")' <<<'$sbx' >/dev/null"
+denied="$(cd "$WORK/repo" && CAPRI_CONFIG_JSON="$CAPRI_OUT/config.json" bash -c "source '$ROOT/lib/common.sh'; source '$ROOT/lib/tools.sh'; capri_denied_tools | paste -sd, -")"
+expect "no puede editar .claude ni .git" bash -c "[[ '$denied' == *'Edit(.claude/**)'* && '$denied' == *'Edit(.git/**)'* ]]"
 
 section "gate"
 gate_run() { (cd "$WORK/repo" && CAPRI_CONFIG_JSON="$CAPRI_OUT/config.json" bash "$ROOT/lib/gate.sh" >/dev/null 2>&1); jq -r "$1" "$CAPRI_OUT/gate.json"; }
@@ -249,6 +257,33 @@ publish_fix agent_needs_info >/dev/null
 expect "needs_info: pregunta" grep -q "¿qué esperabas?" "$FAKE_GH_LOG"
 expect "needs_info: capri:needs-info" grep -q "labels\[\]=capri:needs-info" "$FAKE_GH_LOG"
 
+# An agent that ran code could tamper with its artifact: publish must not trust it.
+tamper() { # agent-fn jq-for-gate jq-for-verify -> publish result dir
+  run_fix "$1"
+  local art="$WORK/tart-$1" pub="$WORK/tpub-$1" bare="$WORK/tremote-$1.git"
+  rm -rf "$art" "$pub" "$bare"
+  CAPRI_ARTIFACT_DIR="$art" bash "$ROOT/lib/stage-artifact.sh" >/dev/null 2>&1
+  jq "$2" "$art/gate.json" >"$art/g" && mv "$art/g" "$art/gate.json"
+  jq "$3" "$art/verify.json" >"$art/v" && mv "$art/v" "$art/verify.json"
+  git clone -q --bare "$WORK/repo" "$bare"
+  git clone -q "$bare" "$pub"
+  : >"$FAKE_GH_LOG"
+  (
+    cd "$pub" && git checkout -q --detach "$(jq -r .head_sha "$art/gate.json")" 2>/dev/null
+    export CAPRI_OUT="$WORK/tpubout-$1" CAPRI_ARTIFACT_DIR="$art" CAPRI_GIT_REMOTE="$bare" CAPRI_CONFIG_REF=origin/main
+    export GH_TOKEN=x CAPRI_BOT_LOGIN="capri-bot[bot]" CAPRI_BOT_ID=4242 CAPRI_NUMBER=1
+    unset CAPRI_CONFIG_JSON
+    bash "$ROOT/lib/load-config.sh" >/dev/null 2>&1 && bash "$ROOT/lib/publish-fix.sh" >"$CAPRI_OUT/publish.log" 2>&1
+  )
+  echo "$bare"
+}
+bare="$(tamper agent_forbidden '.branch = "main"' '.ok = true | .forbidden_files = [] | .checks |= map(.ok = true)')"
+expect "artefacto falso: rechaza la ruta prohibida igual" grep -q "rutas prohibidas" "$FAKE_GH_LOG"
+expect "artefacto falso: no abre PR" bash -c "! grep -q 'gh pr create' '$FAKE_GH_LOG'"
+expect "artefacto falso: main intacto" test -z "$(git -C "$bare" log --format=%an main | grep -F 'capri-bot')"
+bare="$(tamper agent_huge '.' '.ok = true | .checks |= map(.ok = true)')"
+expect "verify falso con diff enorme: rechazado al publicar" grep -q "líneas cambiadas" "$FAKE_GH_LOG"
+
 section "publish review"
 rv="$WORK/rv" && mkdir -p "$rv/art" "$rv/out"
 echo '{"skip": false}' >"$rv/art/gate.json"
@@ -266,6 +301,18 @@ expect "review: evento COMMENT (nunca aprueba)" test "$(jq -r .event "$payload")
 expect "review: 1 comentario en línea" test "$(jq '.comments | length' "$payload")" = 1
 expect "review: el hallazgo sin línea va al cuerpo" bash -c "jq -r .body '$payload' | grep -q 'Sin test'"
 expect "review: commit_id del head" test "$(jq -r .commit_id "$payload")" = abc123
+echo '{"headRefOid": "evil999"}' >"$rv/art/pr.json"
+(cd "$WORK/repo" && CAPRI_OUT="$rv/out" CAPRI_ARTIFACT_DIR="$rv/art" CAPRI_NUMBER=5 GH_TOKEN=x \
+  CAPRI_CONFIG_JSON="$WORK/out-agent_good/config.json" bash "$ROOT/lib/publish-review.sh" >/dev/null 2>&1)
+expect "review: ignora un commit_id ajeno al PR" test "$(jq -r .commit_id "$payload")" = def456
+
+section "instalador"
+inst="$WORK/inst" && new_repo "$inst" && rm -rf "$inst/.capri"
+mkdir -p "$inst/svc" && echo '{"scripts":{"test":"node --test","lint":"true"}}' >"$inst/svc/package.json" && touch "$inst/svc/package-lock.json"
+if out="$(cd "$inst" && CAPRI_SRC="$ROOT" bash "$ROOT/install.sh" --yes 2>&1)"; then ok "install.sh --yes"; else ko "install.sh --yes" "$out"; fi
+expect "instalador: escribe la config" test -f "$inst/.capri/config.yml"
+expect "instalador: escribe el workflow con Iv44n/capri@v0" grep -q "Iv44n/capri/actions/agent@v0" "$inst/.github/workflows/capri.yml"
+expect "instalador: no commitea" test -z "$(git -C "$inst" log --oneline | grep -i capri)"
 
 section "init"
 target="${1:-}"

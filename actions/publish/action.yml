@@ -76,18 +76,22 @@ runs:
     - name: Read results
       id: meta
       shell: bash
-      run: echo "head_sha=$(jq -r '.head_sha // empty' "$CAPRI_ARTIFACT_DIR/gate.json" 2>/dev/null || true)" >>"$GITHUB_OUTPUT"
+      run: echo "head_sha=$(jq -r '.head_sha // empty | select(test("^[0-9a-f]{40}$"))' "$CAPRI_ARTIFACT_DIR/gate.json" 2>/dev/null || true)" >>"$GITHUB_OUTPUT"
 
     - name: Check out
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         # A fix is applied on the exact commit the agent started from.
         ref: ${{ inputs.task == 'fix' && steps.meta.outputs.head_sha || '' }}
+        fetch-depth: 0
         persist-credentials: false
 
     - name: Load config
       shell: bash
       env:
+        # The artifact and the checked-out commit come from the agent job: the
+        # rules come from the default branch.
+        CAPRI_CONFIG_REF: origin/${{ github.event.repository.default_branch }}
         CAPRI_CONFIG_PATH: ${{ inputs.config }}
       run: bash "$CAPRI_ROOT/lib/load-config.sh" "$CAPRI_CONFIG_PATH"
 

@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "environments", "labels", "duplicate_of", "bot_fixable", "confidence", "reason", "missing_info", "summary"],
+  "properties": {
+    "kind": {"type": "string", "enum": ["bug", "feature", "question", "chore"]},
+    "environments": {"type": "array", "items": {"type": "string"}},
+    "labels": {"type": "array", "items": {"type": "string"}},
+    "duplicate_of": {"type": ["integer", "null"]},
+    "bot_fixable": {"type": "boolean"},
+    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+    "reason": {"type": "string"},
+    "missing_info": {"type": "array", "items": {"type": "string"}},
+    "summary": {"type": "string"}
+  }
+}

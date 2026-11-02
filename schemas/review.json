@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "intent_check", "findings"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["looks_good", "needs_changes"]},
+    "summary": {"type": "string"},
+    "intent_check": {"type": "string"},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "line", "severity", "title", "body"],
+        "properties": {
+          "path": {"type": "string"},
+          "line": {"type": ["integer", "null"]},
+          "severity": {"type": "string", "enum": ["high", "medium", "low"]},
+          "title": {"type": "string"},
+          "body": {"type": "string"}
+        }
+      }
+    }
+  }
+}

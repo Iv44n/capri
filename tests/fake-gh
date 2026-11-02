@@ -8,6 +8,7 @@ printf 'gh %s\n' "$*" >>"$log"
 args=" $* "
 case "$1 $2" in
   "pr view")
+    if [[ "$args" == *"--jq .headRefOid"* ]]; then echo "${FAKE_HEAD_SHA:-def456}"; exit 0; fi
     if [[ "$args" == *" headRefName "* || "$args" == *"--jq .headRefName"* ]]; then
       [[ -n "${FAKE_PR_HEAD:-}" ]] && { echo "$FAKE_PR_HEAD"; exit 0; }
       exit 1
@@ -42,6 +43,7 @@ case "$1 $2" in
       prev="$a"
     done
     if [[ "$args" == *" user "* ]]; then echo "capri-bot 4242"; fi
+    if [[ "$args" == *"/commits "* ]]; then printf '%s\n' ${FAKE_PR_COMMITS:-abc123}; fi
     ;;
   *) echo "fake-gh: no sé responder a: $*" >&2; exit 1 ;;
 esac

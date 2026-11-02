@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "kind", "summary", "changes", "test_files", "repro_command", "verification", "risks", "questions", "environments", "pr_title", "root_cause"],
+  "properties": {
+    "status": {"type": "string", "enum": ["fixed", "needs_info", "cannot_fix"]},
+    "kind": {"type": "string", "enum": ["bug", "feature", "chore"]},
+    "summary": {"type": "string"},
+    "root_cause": {"type": "string"},
+    "changes": {"type": "array", "items": {"type": "string"}},
+    "test_files": {"type": "array", "items": {"type": "string"}},
+    "repro_command": {"type": "string"},
+    "verification": {"type": "string"},
+    "risks": {"type": "string"},
+    "questions": {"type": "array", "items": {"type": "string"}},
+    "environments": {"type": "array", "items": {"type": "string"}},
+    "pr_title": {"type": "string"}
+  }
+}

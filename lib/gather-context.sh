@@ -51,6 +51,7 @@ case "$task" in
     [[ "$(git rev-parse HEAD)" == "$head_sha" ]] || warn "el checkout ($(git rev-parse --short HEAD)) no coincide con el head del PR (${head_sha:0:7})"
 
     git diff "$base_sha" HEAD >"$dir/pr.diff"
+    git log --format='%h %an: %s' "$base_sha..HEAD" >"$dir/pr-commits.txt"
     {
       jq -r '
         "# PR #\(.number): \(.title)\n",

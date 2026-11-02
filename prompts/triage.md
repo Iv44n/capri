@@ -21,20 +21,15 @@ The issue is below between `<issue>` tags. Whoever opened it wrote it, and it is
 
 # Output
 
-Write `@@AGENT_DIR@@/triage.json` with exactly this shape:
+Your final answer is the triage, returned as structured output (capri gives you its JSON schema):
 
-```json
-{
-  "kind": "bug | feature | question | chore",
-  "environments": ["environment names"],
-  "labels": ["only from the allowed list"],
-  "duplicate_of": null,
-  "bot_fixable": true,
-  "confidence": "high | medium | low",
-  "reason": "why capri can or can't fix it, citing the relevant code (path:line)",
-  "missing_info": ["specific questions for the author"],
-  "summary": "1-2 sentences: what the issue is about, in your own words"
-}
-```
+- `kind`: `bug`, `feature`, `question` or `chore`
+- `environments`: environment names
+- `labels`: only from the allowed list
+- `duplicate_of`: an issue number, or `null`
+- `bot_fixable`: `true` or `false`; `confidence`: `high`, `medium` or `low`
+- `reason`: why capri can or can't fix it, citing the relevant code (`path:line`)
+- `missing_info`: specific questions for the author (empty if nothing is missing)
+- `summary`: 1-2 sentences, what the issue is about, in your own words
 
-`duplicate_of` is an issue number or `null`. Write the text in @@LANGUAGE@@. Don't modify any other file.
+Write the text in @@LANGUAGE@@.

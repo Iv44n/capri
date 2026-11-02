@@ -2,10 +2,16 @@
 # Turns the agent job's artifact into GitHub actions with the bot's identity:
 # a branch + PR when the fix passed verification, or a clear comment when not.
 #
+# The artifact comes from a job where an AI agent ran code, so it is untrusted
+# input. Where to push (issue, PR, branch, base) is resolved here from the
+# workflow's number and the GitHub API, and the scope rules (forbidden paths,
+# size) are enforced again on the patch with the default branch's config.
+#
 # Env: GH_TOKEN (bot), GITHUB_REPOSITORY, CAPRI_NUMBER, CAPRI_ARTIFACT_DIR,
 #      CAPRI_BOT_LOGIN, CAPRI_BOT_ID
 source "$(dirname "$0")/common.sh"
 source "$(dirname "$0")/github.sh"
+source "$(dirname "$0")/target.sh"
 
 A="${CAPRI_ARTIFACT_DIR:?}"
 repo="${GITHUB_REPOSITORY:?}"
@@ -16,39 +22,42 @@ msg="$CAPRI_OUT/comment.md"
 
 ensure_labels
 
-if [[ ! -f "$gate" ]]; then
-  printf '%s %s\n' "$(t crashed)" "$(run_url)" >"$msg"
-  comment "$number" "$msg"
-  remove_labels "$number" capri:working capri:fix
-  add_labels "$number" capri:needs-human
+# --- who is this for (trusted) ---------------------------------------------------------
+if ! resolve_fix_target "$number" "$repo"; then
+  remove_labels "$number" capri:working
   exit 0
+fi
+issue="$TARGET_ISSUE" pr="$TARGET_PR" branch="$TARGET_BRANCH"
+[[ "$branch" =~ ^capri/issue-[0-9]+$ ]] || die "rama inválida: $branch"
+default_branch="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)"
+target="${pr:-$issue}" # where the person who asked is looking
+
+refuse() { # message -> comment, flag for a human, stop
+  { echo "$1"; footer "$model"; } >"$msg"
+  comment "$target" "$msg"
+  add_labels "$issue" capri:needs-human
+  exit 0
+}
+
+if [[ ! -f "$gate" ]]; then
+  remove_labels "$number" capri:working capri:fix
+  refuse "$(t crashed) $(run_url)"
 fi
 
 if [[ "$(jq -r .skip "$gate")" == "true" ]]; then
-  reason="$(jq -r .reason "$gate")"
   remove_labels "$number" capri:working capri:fix
   [[ "$(jq -r .silent "$gate")" == "true" ]] && exit 0
-  if [[ "$reason" == "queue_full" ]]; then
+  if [[ "$(jq -r .reason "$gate")" == "queue_full" ]]; then
     t queue_full >"$msg"
     comment "$number" "$msg"
   fi
   exit 0
 fi
 
-issue="$(jq -r .issue "$gate")"
-pr="$(jq -r .pr "$gate")"
-branch="$(jq -r .branch "$gate")"
-default_branch="$(jq -r .default_branch "$gate")"
-target="${pr:-$issue}" # where the person who asked is looking
 remove_labels "$issue" capri:working capri:fix capri:needs-info capri:needs-human
 [[ "$number" != "$issue" ]] && remove_labels "$number" capri:working
 
-if [[ ! -f "$report" ]]; then
-  printf '%s %s\n' "$(t crashed)" "$(run_url)" >"$msg"
-  comment "$target" "$msg"
-  add_labels "$issue" capri:needs-human
-  exit 0
-fi
+[[ -f "$report" ]] || refuse "$(t crashed) $(run_url)"
 
 status="$(jq -r .status "$report")"
 r() { jq -r "$1 // empty" "$report"; }
@@ -95,12 +104,7 @@ case "$status" in
     exit 0
     ;;
   fixed) ;;
-  *)
-    printf '%s %s (status=%s)\n' "$(t crashed)" "$(run_url)" "$status" >"$msg"
-    comment "$target" "$msg"
-    add_labels "$issue" capri:needs-human
-    exit 0
-    ;;
+  *) refuse "$(t crashed) $(run_url) (status=$status)" ;;
 esac
 
 if [[ ! -f "$verify" || "$(jq -r .ok "$verify")" != "true" ]]; then
@@ -119,11 +123,37 @@ if [[ ! -f "$verify" || "$(jq -r .ok "$verify")" != "true" ]]; then
   exit 0
 fi
 
-# --- publish ------------------------------------------------------------------------
-[[ -s "$A/changes.patch" ]] || die "verify.ok pero el parche está vacío"
-git apply --index "$A/changes.patch" || die "el parche no aplica sobre $(git rev-parse --short HEAD)"
+# --- the commit we build on must be the one we expect ----------------------------------
+head="$(git rev-parse HEAD)"
+if [[ -n "$pr" ]]; then
+  [[ "$head" == "$(git rev-parse "origin/$branch" 2>/dev/null)" ]] ||
+    refuse "La rama \`$branch\` cambió mientras trabajaba; no publico encima. $(run_url)"
+else
+  git merge-base --is-ancestor "$head" "origin/$default_branch" ||
+    refuse "El commit base ($head) no pertenece a \`$default_branch\`; no publico. $(run_url)"
+fi
 
-title="$(r .pr_title)"
+[[ -s "$A/changes.patch" ]] || refuse "$(t crashed) $(run_url) (parche vacío)"
+git apply --index "$A/changes.patch" 2>"$CAPRI_OUT/apply.log" ||
+  refuse "El parche no aplica sobre $(git rev-parse --short HEAD). $(run_url)"
+
+# --- scope, enforced again with the default branch's rules ------------------------------
+base="$(git merge-base HEAD "origin/$default_branch")"
+mapfile -t forbidden_specs < <({ printf '%s\n' "${CAPRI_ALWAYS_FORBIDDEN[@]}"; jq -r '.paths.forbidden[]' "$CAPRI_CONFIG_JSON"; } | jq -R . | jq -s . | glob_pathspecs)
+mapfile -t forbidden_hits < <(git diff --cached --name-only "$base" -- "${forbidden_specs[@]}")
+((${#forbidden_hits[@]} == 0)) ||
+  refuse "Rechazado al publicar: el cambio toca rutas prohibidas ($(printf '`%s` ' "${forbidden_hits[@]}"))."
+lines="$(git diff --cached --numstat "$base" | awk '{ a += ($1 == "-" ? 0 : $1); d += ($2 == "-" ? 0 : $2) } END { print a + d + 0 }')"
+max_lines="$(cfg '.limits.max_changed_lines')"
+((lines <= max_lines)) || refuse "Rechazado al publicar: $lines líneas cambiadas, el límite es $max_lines."
+sensitive_hits=()
+mapfile -t sensitive_specs < <(jq '.paths.sensitive' "$CAPRI_CONFIG_JSON" | glob_pathspecs)
+if ((${#sensitive_specs[@]} > 0)); then
+  mapfile -t sensitive_hits < <(git diff --cached --name-only "$base" -- "${sensitive_specs[@]}")
+fi
+
+# --- publish -----------------------------------------------------------------------------
+title="$(r .pr_title | head -n1 | cut -c1-120)"
 [[ -z "$title" ]] && title="fix: #$issue"
 {
   echo "$title"
@@ -144,6 +174,7 @@ remote="${CAPRI_GIT_REMOTE:-https://x-access-token:${GH_TOKEN}@${host}/${repo}.g
 if [[ -n "$pr" ]]; then
   git push -q "$remote" "HEAD:refs/heads/$branch"
 else
+  # Only ever forced inside capri's own namespace (capri/issue-N), e.g. after a closed attempt.
   git push -q --force "$remote" "HEAD:refs/heads/$branch"
 fi
 
@@ -175,15 +206,14 @@ body="$CAPRI_OUT/pr-body.md"
     echo
     r .risks
   fi
-  if [[ "$(jq '.sensitive_files | length' "$verify")" -gt 0 ]]; then
+  if ((${#sensitive_hits[@]} > 0)); then
     echo
     echo "> [!WARNING]"
-    echo "> $(t sensitive) $(jq -r '.sensitive_files | map("`" + . + "`") | join(", ")' "$verify")"
+    echo "> $(t sensitive) $(printf '`%s` ' "${sensitive_hits[@]}")"
   fi
   footer "$model"
 } >"$body"
 
-sensitive="$(jq '.sensitive_files | length' "$verify")"
 if [[ -n "$pr" ]]; then
   gh pr edit "$pr" --repo "$repo" --body-file "$body" >/dev/null
   { echo "$(t pr_updated) $(git rev-parse --short HEAD)"; echo; r .summary; echo; verification_table; footer "$model"; } >"$msg"
@@ -199,7 +229,7 @@ else
   comment "$issue" "$msg"
 fi
 add_labels "$pr" capri:pr
-((sensitive > 0)) && add_labels "$pr" capri:sensitive
+((${#sensitive_hits[@]} > 0)) && add_labels "$pr" capri:sensitive
 
 echo "### capri · PR: $pr_url" | summary
 log "PR listo: $pr_url"

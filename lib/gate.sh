@@ -5,6 +5,7 @@
 # Env: CAPRI_TASK, CAPRI_NUMBER, CAPRI_DEFAULT_BRANCH, GITHUB_REPOSITORY,
 #      GH_TOKEN (read-only is enough)
 source "$(dirname "$0")/common.sh"
+source "$(dirname "$0")/target.sh"
 
 task="${CAPRI_TASK:?}"
 number="${CAPRI_NUMBER:?}"
@@ -28,14 +29,8 @@ issue="" pr="" branch="" head_sha="" verify_base=""
 case "$task" in
   fix)
     # The number can be the issue, or a capri PR when someone comments /capri on it.
-    if head_ref="$(gh pr view "$number" --repo "$repo" --json headRefName --jq .headRefName 2>/dev/null)"; then
-      [[ "$head_ref" =~ ^capri/issue-([0-9]+)$ ]] || skip "not_capri_pr" true
-      issue="${BASH_REMATCH[1]}"
-      pr="$number"
-    else
-      issue="$number"
-      pr="$(gh pr list --repo "$repo" --head "capri/issue-$issue" --state open --json number --jq '.[0].number // empty' 2>/dev/null || true)"
-    fi
+    resolve_fix_target "$number" "$repo" || skip "not_capri_pr" true
+    issue="$TARGET_ISSUE" pr="$TARGET_PR"
     [[ "$(gh issue view "$issue" --repo "$repo" --json state --jq .state)" == "OPEN" ]] || skip "issue_closed" false
 
     if [[ -z "$pr" ]]; then
