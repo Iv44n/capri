@@ -1,0 +1,201 @@
+# capri: agentes que trabajan en este repo como un integrante más del equipo.
+# Generado por `capri init`. La lógica vive en __CAPRI_REPO__ (versión __CAPRI_REF__);
+# la configuración de este proyecto, en .capri/config.yml.
+#
+#   check   CI de cada PR y push: setup, lint y tests de los entornos afectados.
+#   fix     Etiqueta `capri:fix` en un issue (o `/capri ...` en un PR de capri) → PR verificado.
+#   review  Revisión adversarial de cada PR que se abre (incluidos los de capri).
+#   triage  Clasifica cada issue nuevo y dice si capri puede resolverlo.
+#   hygiene Cierra cada día los PRs de capri abandonados.
+#
+# Los jobs del agente no tienen permisos de escritura; todo lo que escribe en
+# GitHub lo hacen los jobs `*-publish` con la identidad del bot.
+name: capri
+
+on:
+  issues:
+    types: [opened, labeled]
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  push:
+    branches: [__DEFAULT_BRANCH__]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      task:
+        description: Tarea
+        type: choice
+        options: [fix, review, triage]
+      number:
+        description: Número del issue o PR
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: capri-check-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: __CAPRI_REPO__/actions/check@__CAPRI_REF__
+
+  # --- fix -----------------------------------------------------------------------
+  fix-ack:
+    if: >-
+      (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'capri:fix')
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/capri')
+          && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+      || (github.event_name == 'workflow_dispatch' && inputs.task == 'fix')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: __CAPRI_REPO__/actions/publish@__CAPRI_REF__
+        with:
+          task: fix
+          stage: ack
+          number: ${{ github.event.issue.number || inputs.number }}
+          app-client-id: ${{ vars.CAPRI_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.CAPRI_APP_PRIVATE_KEY }}
+          bot-token: ${{ secrets.CAPRI_BOT_TOKEN }}
+
+  fix:
+    if: >-
+      (github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'capri:fix')
+      || (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/capri')
+          && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+      || (github.event_name == 'workflow_dispatch' && inputs.task == 'fix')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    concurrency:
+      group: capri-fix-${{ github.event.issue.number || inputs.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: __CAPRI_REPO__/actions/agent@__CAPRI_REF__
+        with:
+          task: fix
+          number: ${{ github.event.issue.number || inputs.number }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  fix-publish:
+    needs: fix
+    if: always() && (needs.fix.result == 'success' || needs.fix.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: __CAPRI_REPO__/actions/publish@__CAPRI_REF__
+        with:
+          task: fix
+          number: ${{ github.event.issue.number || inputs.number }}
+          app-client-id: ${{ vars.CAPRI_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.CAPRI_APP_PRIVATE_KEY }}
+          bot-token: ${{ secrets.CAPRI_BOT_TOKEN }}
+
+  # --- review --------------------------------------------------------------------
+  review:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.action != 'synchronize'
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && (!github.event.pull_request.draft || startsWith(github.head_ref, 'capri/')))
+      || (github.event_name == 'workflow_dispatch' && inputs.task == 'review')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    concurrency:
+      group: capri-review-${{ github.event.pull_request.number || inputs.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: __CAPRI_REPO__/actions/agent@__CAPRI_REF__
+        with:
+          task: review
+          number: ${{ github.event.pull_request.number || inputs.number }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  review-publish:
+    needs: review
+    if: always() && (needs.review.result == 'success' || needs.review.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: __CAPRI_REPO__/actions/publish@__CAPRI_REF__
+        with:
+          task: review
+          number: ${{ github.event.pull_request.number || inputs.number }}
+          app-client-id: ${{ vars.CAPRI_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.CAPRI_APP_PRIVATE_KEY }}
+          bot-token: ${{ secrets.CAPRI_BOT_TOKEN }}
+
+  # --- triage --------------------------------------------------------------------
+  triage:
+    if: >-
+      (github.event_name == 'issues' && github.event.action == 'opened')
+      || (github.event_name == 'workflow_dispatch' && inputs.task == 'triage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: __CAPRI_REPO__/actions/agent@__CAPRI_REF__
+        with:
+          task: triage
+          number: ${{ github.event.issue.number || inputs.number }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  triage-publish:
+    needs: triage
+    if: always() && (needs.triage.result == 'success' || needs.triage.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: __CAPRI_REPO__/actions/publish@__CAPRI_REF__
+        with:
+          task: triage
+          number: ${{ github.event.issue.number || inputs.number }}
+          app-client-id: ${{ vars.CAPRI_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.CAPRI_APP_PRIVATE_KEY }}
+          bot-token: ${{ secrets.CAPRI_BOT_TOKEN }}
+
+  # --- hygiene -------------------------------------------------------------------
+  hygiene:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: __CAPRI_REPO__/actions/hygiene@__CAPRI_REF__
+        with:
+          app-client-id: ${{ vars.CAPRI_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.CAPRI_APP_PRIVATE_KEY }}
+          bot-token: ${{ secrets.CAPRI_BOT_TOKEN }}

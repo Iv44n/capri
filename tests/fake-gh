@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Stand-in for the gh CLI in tests. Logs every call to $FAKE_GH_LOG and returns
+# canned answers controlled by FAKE_* variables.
+set -euo pipefail
+log="${FAKE_GH_LOG:?}"
+printf 'gh %s\n' "$*" >>"$log"
+
+args=" $* "
+case "$1 $2" in
+  "pr view")
+    if [[ "$args" == *" headRefName "* || "$args" == *"--jq .headRefName"* ]]; then
+      [[ -n "${FAKE_PR_HEAD:-}" ]] && { echo "$FAKE_PR_HEAD"; exit 0; }
+      exit 1
+    fi
+    if [[ "$args" == *"--jq .url"* ]]; then echo "https://github.com/o/r/pull/${3}"; exit 0; fi
+    if [[ "$args" == *"--jq .state"* ]]; then echo "${FAKE_PR_STATE:-OPEN}"; exit 0; fi
+    echo '{}'
+    ;;
+  "pr list")
+    if [[ "$args" == *" --head "* ]]; then echo "${FAKE_PR_FOR_BRANCH:-}"; exit 0; fi
+    if [[ "$args" == *"--jq length"* ]]; then echo "${FAKE_OPEN_PRS:-0}"; exit 0; fi
+    echo ""
+    ;;
+  "issue view")
+    if [[ "$args" == *"--jq .state"* ]]; then echo "${FAKE_ISSUE_STATE:-OPEN}"; exit 0; fi
+    echo '{"number":1,"title":"t","body":"b","author":{"login":"u"},"labels":[],"comments":[],"state":"OPEN","url":"u"}'
+    ;;
+  "pr create") echo "https://github.com/o/r/pull/99" ;;
+  "pr edit" | "pr close" | "label create") ;;
+  "label list") echo '["bug", "enhancement"]' ;;
+  "repo view") echo "main" ;;
+  api*)
+    # Keep the body of comments so tests can assert on them.
+    for a in "$@"; do
+      if [[ "$a" == body=@* ]]; then
+        { echo "--- comment ---"; cat "${a#body=@}"; echo "--- end ---"; } >>"$log"
+      fi
+    done
+    prev=""
+    for a in "$@"; do
+      if [[ "$prev" == "--input" ]]; then { echo "--- input ---"; cat "$a"; echo; echo "--- end ---"; } >>"$log"; fi
+      prev="$a"
+    done
+    if [[ "$args" == *" user "* ]]; then echo "capri-bot 4242"; fi
+    ;;
+  *) echo "fake-gh: no sé responder a: $*" >&2; exit 1 ;;
+esac

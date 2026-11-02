@@ -1,0 +1,150 @@
+name: capri · agent
+description: >-
+  Runs a capri task (fix, review or triage) with Claude Code and uploads the
+  result as an artifact. The job running this action must not hold write
+  credentials: everything that writes to GitHub happens in `capri/actions/publish`.
+
+inputs:
+  task:
+    description: fix | review | triage
+    required: true
+  number:
+    description: Issue or PR number
+    required: true
+  anthropic-api-key:
+    description: Anthropic API key (or use claude-code-oauth-token)
+    required: false
+    default: ""
+  claude-code-oauth-token:
+    description: Claude subscription token from `claude setup-token`
+    required: false
+    default: ""
+  github-token:
+    description: Read-only token used to read issues, PRs and the repository
+    required: false
+    default: ${{ github.token }}
+  config:
+    description: Path of the capri config in the repository
+    required: false
+    default: .capri/config.yml
+
+outputs:
+  skip:
+    description: "'true' when the gate decided not to run the task"
+    value: ${{ steps.gate.outputs.skip }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check out
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.task == 'review' && format('refs/pull/{0}/head', inputs.number) || '' }}
+        fetch-depth: 0
+        persist-credentials: false
+        token: ${{ inputs.github-token }}
+
+    - name: Prepare capri
+      shell: bash
+      env:
+        INPUT_TASK: ${{ inputs.task }}
+        INPUT_NUMBER: ${{ inputs.number }}
+      run: |
+        {
+          echo "CAPRI_ROOT=$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
+          echo "CAPRI_OUT=$RUNNER_TEMP/capri"
+          echo "CAPRI_TASK=$INPUT_TASK"
+          echo "CAPRI_NUMBER=$INPUT_NUMBER"
+        } >>"$GITHUB_ENV"
+
+    - name: Load config
+      id: config
+      shell: bash
+      env:
+        # A PR head is not trusted: a review reads the config of the default branch.
+        CAPRI_CONFIG_REF: ${{ inputs.task == 'review' && format('origin/{0}', github.event.repository.default_branch) || '' }}
+        CAPRI_CONFIG_PATH: ${{ inputs.config }}
+      run: bash "$CAPRI_ROOT/lib/load-config.sh" "$CAPRI_CONFIG_PATH"
+
+    - name: Gate
+      id: gate
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        CAPRI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$CAPRI_ROOT/lib/gate.sh"
+
+    - name: Set up Node.js
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false' && steps.config.outputs.node != ''
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ steps.config.outputs.node }}
+    - name: Set up Bun
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false' && steps.config.outputs.bun != ''
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ steps.config.outputs.bun }}
+    - name: Set up Python
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false' && steps.config.outputs.python != ''
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ steps.config.outputs.python }}
+    - name: Set up Go
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false' && steps.config.outputs.go != ''
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version: ${{ steps.config.outputs.go }}
+    - name: Set up PHP
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false' && steps.config.outputs.php != ''
+      uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+      with:
+        php-version: ${{ steps.config.outputs.php }}
+
+    - name: Set up environments
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false'
+      shell: bash
+      run: |
+        bash "$CAPRI_ROOT/lib/setup-envs.sh"
+        bash "$CAPRI_ROOT/lib/snapshot.sh"
+
+    - name: Install Claude Code
+      if: steps.gate.outputs.skip == 'false'
+      shell: bash
+      run: bash "$CAPRI_ROOT/lib/install-claude.sh"
+
+    - name: Gather context
+      if: steps.gate.outputs.skip == 'false'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        bash "$CAPRI_ROOT/lib/gather-context.sh"
+        bash "$CAPRI_ROOT/lib/render-prompt.sh"
+
+    - name: Run Claude
+      if: steps.gate.outputs.skip == 'false'
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+      run: bash "$CAPRI_ROOT/lib/run-claude.sh"
+
+    - name: Verify
+      if: inputs.task == 'fix' && steps.gate.outputs.skip == 'false'
+      shell: bash
+      run: bash "$CAPRI_ROOT/lib/verify.sh"
+
+    - name: Stage results
+      if: always()
+      shell: bash
+      run: bash "$CAPRI_ROOT/lib/stage-artifact.sh"
+
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: capri-${{ inputs.task }}-${{ inputs.number }}
+        path: ${{ runner.temp }}/capri-artifact
+        overwrite: true
+        retention-days: 14
+        if-no-files-found: warn

@@ -1,0 +1,103 @@
+name: capri · publish
+description: >-
+  Acts on GitHub with the bot's identity from the files the agent job left:
+  opens or updates PRs, posts reviews, applies triage, comments on issues.
+  It never runs project code.
+
+inputs:
+  task:
+    description: fix | review | triage
+    required: true
+  number:
+    description: Issue or PR number
+    required: true
+  stage:
+    description: "'ack' (tell the requester capri started) or 'result'"
+    required: false
+    default: result
+  app-client-id:
+    description: Client ID of the bot's GitHub App
+    required: false
+    default: ""
+  app-private-key:
+    description: Private key of the bot's GitHub App
+    required: false
+    default: ""
+  bot-token:
+    description: Token of a machine user, if you don't use a GitHub App
+    required: false
+    default: ""
+  config:
+    description: Path of the capri config in the repository
+    required: false
+    default: .capri/config.yml
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare capri
+      shell: bash
+      env:
+        INPUT_TASK: ${{ inputs.task }}
+        INPUT_NUMBER: ${{ inputs.number }}
+      run: |
+        {
+          echo "CAPRI_ROOT=$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
+          echo "CAPRI_OUT=$RUNNER_TEMP/capri"
+          echo "CAPRI_ARTIFACT_DIR=$RUNNER_TEMP/capri-artifact"
+          echo "CAPRI_TASK=$INPUT_TASK"
+          echo "CAPRI_NUMBER=$INPUT_NUMBER"
+        } >>"$GITHUB_ENV"
+
+    - name: Bot token
+      id: app
+      if: inputs.app-client-id != ''
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+
+    - name: Bot identity
+      shell: bash
+      env:
+        APP_TOKEN: ${{ steps.app.outputs.token }}
+        APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        BOT_TOKEN: ${{ inputs.bot-token }}
+      run: bash "$CAPRI_ROOT/lib/bot-identity.sh"
+
+    - name: Download results
+      if: inputs.stage == 'result'
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: capri-${{ inputs.task }}-${{ inputs.number }}
+        path: ${{ runner.temp }}/capri-artifact
+
+    - name: Read results
+      id: meta
+      shell: bash
+      run: echo "head_sha=$(jq -r '.head_sha // empty' "$CAPRI_ARTIFACT_DIR/gate.json" 2>/dev/null || true)" >>"$GITHUB_OUTPUT"
+
+    - name: Check out
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        # A fix is applied on the exact commit the agent started from.
+        ref: ${{ inputs.task == 'fix' && steps.meta.outputs.head_sha || '' }}
+        persist-credentials: false
+
+    - name: Load config
+      shell: bash
+      env:
+        CAPRI_CONFIG_PATH: ${{ inputs.config }}
+      run: bash "$CAPRI_ROOT/lib/load-config.sh" "$CAPRI_CONFIG_PATH"
+
+    - name: Publish
+      shell: bash
+      env:
+        INPUT_STAGE: ${{ inputs.stage }}
+      run: |
+        if [[ "$INPUT_STAGE" == "ack" ]]; then
+          bash "$CAPRI_ROOT/lib/publish-ack.sh"
+        else
+          bash "$CAPRI_ROOT/lib/publish-$CAPRI_TASK.sh"
+        fi

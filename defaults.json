@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "language": "es",
+  "fix": {
+    "enabled": true,
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "max_budget_usd": 5,
+    "timeout_minutes": 45,
+    "draft": true,
+    "extra_allowed_tools": []
+  },
+  "review": {
+    "enabled": true,
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "max_budget_usd": 2,
+    "timeout_minutes": 20,
+    "max_findings": 8,
+    "extra_allowed_tools": []
+  },
+  "triage": {
+    "enabled": true,
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "max_budget_usd": 1,
+    "timeout_minutes": 10,
+    "auto_fix": false,
+    "allowed_labels": ["bug", "enhancement", "question", "documentation"],
+    "extra_allowed_tools": []
+  },
+  "limits": {
+    "max_open_prs": 5,
+    "max_changed_lines": 600,
+    "stale_days": 21
+  },
+  "verify": {
+    "require_repro": true,
+    "timeout_minutes": 20
+  },
+  "paths": {
+    "forbidden": [".github/**", ".capri/**", "**/.env", "**/.env.*", "**/*.pem", "**/*.key"],
+    "sensitive": []
+  },
+  "claude_code": {
+    "version": "latest"
+  },
+  "environments": []
+}

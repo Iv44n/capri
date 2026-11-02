@@ -1,0 +1,58 @@
+name: capri · hygiene
+description: Closes capri PRs with no activity in `limits.stale_days`.
+
+inputs:
+  app-client-id:
+    required: false
+    default: ""
+  app-private-key:
+    required: false
+    default: ""
+  bot-token:
+    required: false
+    default: ""
+  config:
+    required: false
+    default: .capri/config.yml
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare capri
+      shell: bash
+      run: |
+        {
+          echo "CAPRI_ROOT=$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
+          echo "CAPRI_OUT=$RUNNER_TEMP/capri"
+        } >>"$GITHUB_ENV"
+
+    - name: Bot token
+      id: app
+      if: inputs.app-client-id != ''
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+
+    - name: Bot identity
+      shell: bash
+      env:
+        APP_TOKEN: ${{ steps.app.outputs.token }}
+        APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        BOT_TOKEN: ${{ inputs.bot-token }}
+      run: bash "$CAPRI_ROOT/lib/bot-identity.sh"
+
+    - name: Check out
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Load config
+      shell: bash
+      env:
+        CAPRI_CONFIG_PATH: ${{ inputs.config }}
+      run: bash "$CAPRI_ROOT/lib/load-config.sh" "$CAPRI_CONFIG_PATH"
+
+    - name: Close stale PRs
+      shell: bash
+      run: bash "$CAPRI_ROOT/lib/hygiene.sh"
